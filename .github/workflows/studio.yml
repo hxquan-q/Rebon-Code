@@ -1,0 +1,122 @@
+# Builds the Rebon that SOP Studio ships as a sidecar.
+#
+# The upstream workflow (release.yml) publishes to npm and only runs on main,
+# `v*` tags and pull requests, so it never runs for this branch. This one
+# tests the crates the studio patches touch, builds a Windows release binary,
+# and on a `studio-v*` tag attaches it to a GitHub Release that SOP Studio's
+# scripts/sidecars.json pins by SHA-256.
+name: studio
+
+on:
+  push:
+    branches: [studio]
+    tags:
+      - "studio-v*"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  test:
+    # Upstream gates these crates on a Unix runner; their unit tests are not
+    # run on Windows upstream either.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache the cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-registry-
+      - name: Build the runner the plane's tests start
+        # Same as upstream: the test batch rebuilds rebon-verve-host with other
+        # features, so the runner is copied out of target/ and named by
+        # REBON_VERVE.
+        run: |
+          set -eu
+          cargo build -p rebon-verve-host --bin rebon-verve --locked
+          cp target/debug/rebon-verve "$RUNNER_TEMP/rebon-verve"
+          echo "REBON_VERVE=$RUNNER_TEMP/rebon-verve" >> "$GITHUB_ENV"
+      - name: Test the crates the studio patches touch
+        run: >-
+          cargo test --locked --no-fail-fast
+          -p rebon-harness -p rebon-plugin-mcp -p rebon-session-runtime
+          -p rebon-core -p rebon-acp -p rebon-cli
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache the cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-registry-
+      - name: Build rebon.exe
+        run: cargo build -p rebon-cli --release --locked
+      - name: Package
+        # Only rebon.exe ships: SOP Studio allows nothing but its own MCP
+        # tools, so the plugin binaries the npm package carries are not used.
+        # The zip is made with the bsdtar SOP Studio also unpacks it with.
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $version = if ($env:REF_TYPE -eq 'tag') { $env:REF_NAME -replace '^studio-v', '' } else { "dev-$($env:GITHUB_SHA.Substring(0, 7))" }
+          $name = "rebon-$version-windows-x64"
+          $dir = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target/release/rebon.exe, LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt -Destination $dir
+          & "$dir/rebon.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:SystemRoot/System32/tar.exe" -a -c -f "dist/$name.zip" -C dist $name
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in "$dir/rebon.exe", "dist/$name.zip") {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$hash  $(Split-Path $file -Leaf)" | Add-Content dist/SHA256SUMS.txt
+          }
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rebon-windows-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    needs: [test, windows]
+    if: startsWith(github.ref, 'refs/tags/studio-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rebon-windows-x64
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          cd dist
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+            --notes "Rebon for SOP Studio, built from $GITHUB_SHA. SHA-256 sums are in SHA256SUMS.txt." \
+            ./*.zip SHA256SUMS.txt
