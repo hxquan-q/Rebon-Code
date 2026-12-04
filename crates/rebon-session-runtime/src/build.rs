@@ -27,9 +27,7 @@ use rebon_agent_core::{
     PromptExecutor, SessionUpdatePublisher,
 };
 use rebon_api::{ModelClient, RetryNotifier, ServiceTierHandle};
-use rebon_core::coordinator_mode::{
-    coordinator_mode_from_env_default, default_subagent_filter, match_session_mode,
-};
+use rebon_core::coordinator_mode::{coordinator_mode_from_env_default, match_session_mode};
 use rebon_core::cron::{CompositePoller, CronPoller};
 use rebon_core::policy::PolicyStore;
 use rebon_core::query::{AttachmentPoller, SharedRuntimeModel, SystemPromptSnapshot};
@@ -1171,7 +1169,8 @@ async fn resolve_session_wiring(
     // toggle fires after boot.
     let startup_session_filter = tool_filter.clone();
     let session_filter_handle = SharedToolFilter::new(tool_filter);
-    let startup_subagent_filter = default_subagent_filter(startup_coordinator_mode);
+    let startup_subagent_filter =
+        rebon_harness::build_default_subagent_filter(startup_coordinator_mode);
     let subagent_filter_handle = SharedToolFilter::new(startup_subagent_filter.clone());
     let coordinator_mode_handle = SharedCoordinatorMode::new(startup_coordinator_mode);
     tracing::info!(

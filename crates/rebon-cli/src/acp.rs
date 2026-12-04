@@ -349,7 +349,7 @@ async fn build_acp_server_inner(
         service_tier.clone(),
         sub_agent_model_config.clone(),
     );
-    let subagent_filter = rebon_core::coordinator_mode::default_subagent_filter(coordinator_mode);
+    let subagent_filter = rebon_harness::build_default_subagent_filter(coordinator_mode);
     let team_manager = team_manager_for_session(TeamManagerRequest {
         engine: SubAgentRuntimeHandle::new(engine.clone()),
         task_runtime: SubAgentRuntimeHandle::new(task_registry_resolver.clone()),

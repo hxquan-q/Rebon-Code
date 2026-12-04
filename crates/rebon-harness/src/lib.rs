@@ -2073,30 +2073,44 @@ pub fn build_default_tool_filter_for_context(
     coordinator_mode: bool,
     queue_session: bool,
 ) -> ToolFilter {
-    let mut filter = rebon_core::coordinator_mode::session_filter(coordinator_mode, queue_session);
-    if let Ok(raw) = std::env::var("REBON_ALLOW_TOOLS") {
-        let entries: Vec<String> = raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        if !entries.is_empty() {
-            filter = filter.intersect(&ToolFilter::allow_only(entries));
-        }
+    rebon_core::coordinator_mode::session_filter(coordinator_mode, queue_session)
+        .intersect(&env_tool_filter())
+}
+
+/// The mode-aware sub-agent base filter, bounded by the same
+/// `REBON_ALLOW_TOOLS` / `REBON_DENY_TOOLS` lists as the session.
+///
+/// A sub-agent never sees a tool its parent session was denied: an embedder
+/// that pins the session to an allow list pins every agent it spawns too.
+pub fn build_default_subagent_filter(coordinator_mode: bool) -> ToolFilter {
+    rebon_core::coordinator_mode::default_subagent_filter(coordinator_mode)
+        .intersect(&env_tool_filter())
+}
+
+/// The allow/deny lists from `REBON_ALLOW_TOOLS` and `REBON_DENY_TOOLS`.
+fn env_tool_filter() -> ToolFilter {
+    let mut filter = ToolFilter::unrestricted();
+    let allow = env_tool_list("REBON_ALLOW_TOOLS");
+    if !allow.is_empty() {
+        filter = ToolFilter::allow_only(allow);
     }
-    if let Ok(raw) = std::env::var("REBON_DENY_TOOLS") {
-        let entries: Vec<String> = raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        if !entries.is_empty() {
-            filter = filter.with_deny(entries);
-        }
+    let deny = env_tool_list("REBON_DENY_TOOLS");
+    if !deny.is_empty() {
+        filter = filter.with_deny(deny);
     }
     filter
+}
+
+fn env_tool_list(name: &str) -> Vec<String> {
+    std::env::var(name)
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Detect the active shell name for the system prompt.
@@ -2602,7 +2616,7 @@ pub async fn build_headless_session(
             sub_agent_model_config,
         ),
         base_filter: Some(rebon_tool::SharedToolFilter::new(
-            rebon_core::coordinator_mode::default_subagent_filter(overrides.coordinator_mode),
+            build_default_subagent_filter(overrides.coordinator_mode),
         )),
         coordinator_mode: None,
         coordinator_use_worktree: false,
@@ -3870,6 +3884,24 @@ mod tests {
         assert!(filter.allows("Read", &[]));
         assert!(!filter.allows("EnterPlanMode", &[]));
         assert!(!filter.allows("Grep", &[]));
+    }
+
+    #[test]
+    fn subagent_filter_is_bounded_by_session_env_lists() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let _env = EnvRestore::new(&["REBON_ALLOW_TOOLS", "REBON_DENY_TOOLS"]);
+        std::env::set_var(
+            "REBON_ALLOW_TOOLS",
+            "mcp__studio__read_page,mcp__studio__write_page",
+        );
+        std::env::set_var("REBON_DENY_TOOLS", "mcp__studio__write_page");
+
+        let filter = build_default_subagent_filter(false);
+
+        assert!(filter.allows("mcp__studio__read_page", &[]));
+        assert!(!filter.allows("mcp__studio__write_page", &[]));
+        assert!(!filter.allows("Bash", &["BashTool"]));
+        assert!(!filter.allows("Read", &["FileReadTool"]));
     }
 
     fn clear_model_env() {

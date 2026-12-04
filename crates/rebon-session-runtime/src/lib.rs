@@ -533,7 +533,7 @@ impl EngineSession {
                 );
                 self.engine_half
                     .subagent_filter_handle
-                    .set(rebon_core::coordinator_mode::async_agent_filter());
+                    .set(rebon_harness::build_default_subagent_filter(true));
             }
             // The router spawns no in-process sub-agents; its workers are
             // background jobs with their own sessions.
@@ -543,7 +543,7 @@ impl EngineSession {
                     .set(rebon_core::router_mode::router_session_filter());
                 self.engine_half
                     .subagent_filter_handle
-                    .set(rebon_core::coordinator_mode::default_subagent_filter(false));
+                    .set(rebon_harness::build_default_subagent_filter(false));
                 self.name_resident_session(ROUTER_SESSION_TITLE);
             }
             SessionMode::Watchdog => {
@@ -552,7 +552,7 @@ impl EngineSession {
                     .set(rebon_core::watchdog_mode::watchdog_session_filter());
                 self.engine_half
                     .subagent_filter_handle
-                    .set(rebon_core::coordinator_mode::default_subagent_filter(false));
+                    .set(rebon_harness::build_default_subagent_filter(false));
                 self.name_resident_session(WATCHDOG_SESSION_TITLE);
             }
             SessionMode::Normal => {
@@ -564,7 +564,7 @@ impl EngineSession {
                 );
                 self.engine_half
                     .subagent_filter_handle
-                    .set(rebon_core::coordinator_mode::default_subagent_filter(false));
+                    .set(rebon_harness::build_default_subagent_filter(false));
             }
         }
     }
