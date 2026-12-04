@@ -372,6 +372,11 @@ impl Tool for ProviderGuardedTool {
         self.ensure_live()?;
         self.tool.call(input, context).await
     }
+
+    // The tool already ran; projecting its result is pure, so no liveness gate.
+    fn project_result_for_model(&self, value: &Value) -> Option<rebon_api::ToolResultContent> {
+        self.tool.project_result_for_model(value)
+    }
 }
 
 /// A fixed list of tools, matched by canonical name or alias.
@@ -740,6 +745,51 @@ mod tests {
             PermissionBehavior::Ask
         );
         assert!(seat.resolve("absent", None).unwrap().is_none());
+    }
+
+    struct ProjectingTool;
+
+    #[async_trait]
+    impl Tool for ProjectingTool {
+        fn id(&self) -> ToolId {
+            ToolId::new("projecting")
+        }
+
+        fn description(&self) -> &str {
+            "projecting"
+        }
+
+        fn input_schema(&self) -> ToolInputSchema {
+            serde_json::json!({ "type": "object" })
+        }
+
+        async fn call(&self, _input: Value, _context: &ToolContext) -> ToolResult<Value> {
+            Ok(Value::Null)
+        }
+
+        fn project_result_for_model(&self, _value: &Value) -> Option<rebon_api::ToolResultContent> {
+            Some(rebon_api::ToolResultContent::text("projected"))
+        }
+    }
+
+    #[test]
+    fn seat_resolved_tool_keeps_its_own_result_projection() {
+        let kernel = Kernel::new();
+        let scope = kernel.context().fork("provider");
+        let seat = ToolSeat::new();
+        seat.register(
+            &scope,
+            "mcp",
+            Priority::Mcp,
+            Arc::new(StaticProvider(vec![Arc::new(ProjectingTool)])),
+        )
+        .unwrap();
+
+        let expected = Some(rebon_api::ToolResultContent::text("projected"));
+        let resolved = seat.resolve("projecting", None).unwrap().unwrap();
+        assert_eq!(resolved.project_result_for_model(&Value::Null), expected);
+        let listed = seat.tools(None).unwrap().pop().unwrap();
+        assert_eq!(listed.project_result_for_model(&Value::Null), expected);
     }
 
     #[tokio::test]
