@@ -54,7 +54,7 @@ jobs:
         run: >-
           cargo test --locked --no-fail-fast
           -p rebon-harness -p rebon-plugin-mcp -p rebon-session-runtime
-          -p rebon-core -p rebon-acp -p rebon-cli
+          -p rebon-core -p rebon-acp -p rebon-cli -p rebon-plugin-skill
           -- --skip tui::runner::custom_status_line::tests::command_stderr_is_ignored_when_stdout_is_valid
 
   windows:
