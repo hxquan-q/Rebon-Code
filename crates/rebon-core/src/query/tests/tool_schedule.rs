@@ -399,7 +399,8 @@ async fn a_command_still_running_after_its_timeout_skips_the_later_mutations() {
     assert_eq!(requests.len(), 2);
     let (slow, is_error) = result_text(&requests, "toolu_slow");
     assert!(!is_error, "{slow}");
-    assert!(slow.contains("\"backgrounded\":true"), "{slow}");
+    // Bash projects its own result (the lean text, not the JSON object).
+    assert!(slow.contains("backgrounded: true"), "{slow}");
     let (write, is_error) = result_text(&requests, "toolu_write");
     assert!(is_error, "{write}");
     assert_eq!(
