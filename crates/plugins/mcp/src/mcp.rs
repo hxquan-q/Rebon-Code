@@ -2,6 +2,7 @@
 //! owned by `rebon-tool`; this plugin owns executable behavior and transports.
 
 use async_trait::async_trait;
+use rebon_api::{ImageBlock, TextBlock, ToolResultContent, ToolResultContentBlock};
 use rebon_tool::mcp::*;
 use rebon_tool::{Tool, ToolContext, ToolFilter};
 use rebon_tools_core::{
@@ -525,6 +526,10 @@ impl Tool for McpProxyTool {
             "isError": result.is_error,
         }))
     }
+
+    fn project_result_for_model(&self, value: &Value) -> Option<ToolResultContent> {
+        project_mcp_result(value)
+    }
 }
 
 pub fn mcp_proxy_tool_from_filter(
@@ -645,6 +650,57 @@ impl Tool for McpTool {
             "isError": result.is_error,
         }))
     }
+
+    fn project_result_for_model(&self, value: &Value) -> Option<ToolResultContent> {
+        project_mcp_result(value)
+    }
+}
+
+/// The model's view of an MCP `tools/call` result that carries images.
+///
+/// MCP returns a typed content list; the generic projection would serialise
+/// an `image` item as a base64 string the model cannot see. When the list
+/// holds at least one image, its items become content blocks in server order:
+/// text as text, images as image blocks, anything else as its JSON. A result
+/// without images returns `None` and keeps the generic projection.
+fn project_mcp_result(value: &Value) -> Option<ToolResultContent> {
+    let items = value.get("content")?.as_array()?;
+    let image = |item: &Value| -> Option<ImageBlock> {
+        if item.get("type").and_then(Value::as_str) != Some("image") {
+            return None;
+        }
+        let data = item.get("data").and_then(Value::as_str)?;
+        let media_type = item.get("mimeType").and_then(Value::as_str)?;
+        Some(ImageBlock::base64(media_type, data))
+    };
+    if !items.iter().any(|item| image(item).is_some()) {
+        return None;
+    }
+    let mut blocks = Vec::with_capacity(items.len() + 1);
+    if value.get("isError").and_then(Value::as_bool) == Some(true) {
+        blocks.push(ToolResultContentBlock::Text(TextBlock {
+            text: "The MCP tool reported an error.".to_string(),
+        }));
+    }
+    for item in items {
+        let block = if let Some(image) = image(item) {
+            ToolResultContentBlock::Image(image)
+        } else if let Some(text) = item
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|_| item.get("type").and_then(Value::as_str) == Some("text"))
+        {
+            ToolResultContentBlock::Text(TextBlock {
+                text: text.to_string(),
+            })
+        } else {
+            ToolResultContentBlock::Text(TextBlock {
+                text: item.to_string(),
+            })
+        };
+        blocks.push(block);
+    }
+    Some(ToolResultContent::blocks(blocks))
 }
 
 fn parse_input(input: &Value) -> Result<McpToolCall, String> {
@@ -752,6 +808,36 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].server, "notes");
         assert_eq!(recorded[0].arguments["id"], "42");
+    }
+
+    #[test]
+    fn an_image_result_reaches_the_model_as_an_image_block() {
+        let value = json!({
+            "server": "studio",
+            "name": "render_page",
+            "content": [
+                { "type": "text", "text": "Page 3" },
+                { "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" },
+            ],
+            "isError": false,
+        });
+
+        let projected = McpTool.project_result_for_model(&value).unwrap();
+
+        assert_eq!(
+            projected,
+            ToolResultContent::blocks(vec![
+                ToolResultContentBlock::Text(TextBlock {
+                    text: "Page 3".to_string(),
+                }),
+                ToolResultContentBlock::Image(ImageBlock::base64("image/png", "iVBORw0KGgo=")),
+            ])
+        );
+        let text_only = json!({
+            "content": [{ "type": "text", "text": "ok" }],
+            "isError": false,
+        });
+        assert_eq!(McpTool.project_result_for_model(&text_only), None);
     }
 
     #[tokio::test]

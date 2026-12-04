@@ -15,6 +15,7 @@ rebon-tool.workspace = true
 rebon-tools-core.workspace = true
 rebon-proto.workspace = true
 rebon-agent-core.workspace = true
+rebon-api.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 serde_json.workspace = true
@@ -35,4 +36,3 @@ libc = "0.2"
 [dev-dependencies]
 rebon-tool = { workspace = true, features = ["test-support"] }
 tempfile = "3"
-rebon-api.workspace = true
