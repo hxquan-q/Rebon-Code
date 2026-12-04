@@ -39,6 +39,7 @@ use rebon_core::attachment_seat::{
 use rebon_core::attachments::{SKILL_LISTING_DELTA_HEADER, SKILL_LISTING_INITIAL_HEADER};
 use rebon_core::query::{AttachmentPollPhase, AttachmentPollRequest, AttachmentPoller};
 use rebon_session_state::{ServerState, SessionAttachmentState};
+use rebon_tools_core::SKILL_TOOL_NAME;
 
 /// How many entries one listing names before it starts counting.
 ///
@@ -177,6 +178,12 @@ impl SkillAttachmentPoller {
                 .as_ref()
                 .is_some_and(|toolkit| toolkit.has_tool(name))
         };
+        // A turn whose tool filter drops Skill cannot load any skill body, so
+        // the listing would only name calls the model cannot make. A binding
+        // without a toolkit keeps listing skills that need no tools.
+        if self.toolkit.is_some() && !has_tool(SKILL_TOOL_NAME) {
+            return Vec::new();
+        }
         self.catalog
             .available_skills()
             .into_iter()
@@ -521,7 +528,7 @@ mod tests {
     /// The turn offers the tool the skill drives, so the skill is named.
     #[test]
     fn a_skill_is_listed_when_the_turn_offers_every_required_tool() {
-        let text = listed(Some(Arc::new(Toolkit(&["Read", "ImageGen"]))));
+        let text = listed(Some(Arc::new(Toolkit(&["Skill", "Read", "ImageGen"]))));
         assert!(text.contains("- imagegen: Generate images"), "{text}");
         assert!(text.contains("- commit: Generate a commit"), "{text}");
     }
@@ -530,7 +537,7 @@ mod tests {
     /// cannot make; skills with no requirement are unaffected.
     #[test]
     fn a_skill_is_withheld_when_a_required_tool_is_missing() {
-        let text = listed(Some(Arc::new(Toolkit(&["Read"]))));
+        let text = listed(Some(Arc::new(Toolkit(&["Skill", "Read"]))));
         assert!(!text.contains("imagegen"), "{text}");
         assert!(text.contains("- commit: Generate a commit"), "{text}");
     }
@@ -560,9 +567,33 @@ mod tests {
             .sent_skill_names
             .is_empty());
 
-        let with =
-            SkillAttachmentPoller::new(state, id, catalog, Some(Arc::new(Toolkit(&["ImageGen"]))));
+        let with = SkillAttachmentPoller::new(
+            state,
+            id,
+            catalog,
+            Some(Arc::new(Toolkit(&["Skill", "ImageGen"]))),
+        );
         assert!(only_text(&with.poll(request(1))).contains("- imagegen"));
+    }
+
+    /// A tool filter that drops Skill leaves the model nothing to invoke a
+    /// skill with, so no skill is named and none is recorded as sent.
+    #[test]
+    fn a_turn_without_the_skill_tool_lists_nothing() {
+        let (state, id) = session();
+        let poller = SkillAttachmentPoller::new(
+            state.clone(),
+            id.clone(),
+            Arc::new(FixedCatalog(vec![skill("commit", "Generate a commit")])),
+            Some(Arc::new(Toolkit(&["Read", "mcp__studio__lookup"]))),
+        );
+        assert!(poller.poll(request(0)).is_empty());
+        assert!(state
+            .get_session(&id)
+            .expect("session")
+            .attachment_state
+            .sent_skill_names
+            .is_empty());
     }
 
     #[test]
